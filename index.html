@@ -1,24 +1,988 @@
 <!doctype html>
 <html lang="en">
-<head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow">
-<title>VanceSwarm</title>
 <link rel="icon" href="favicon.svg">
+<title>VanceSwarm</title>
 <style>
-  html, body { height: 100%; margin: 0; }
-  body { background: #0a0a0a; color: #f5f5f5; display: flex; align-items: center; justify-content: center;
-         font-family: -apple-system, BlinkMacSystemFont, "Helvetica Neue", system-ui, sans-serif; }
-  main { text-align: center; padding: 0 16px; }
-  h1 { font-weight: 500; letter-spacing: 0.08em; color: #D4AF37; margin: 0 0 0.75rem; }
-  p { color: #6e6e6e; font-size: 0.9rem; margin: 0; }
+/* One full-bleed night scene; the canvas is the whole page. Single dark world by choice. */
+:root {
+  color-scheme: dark;
+  --night-0: #05070f;
+  --night-1: #0a1028;
+  --night-2: #101a3a;
+  --gold: #e8be68;
+  --gold-hi: #f7dfae;
+  --moon: #9fb4e8;
+}
+html, body { height: 100%; }
+body {
+  margin: 0;
+  background: var(--night-0);
+  color: var(--gold-hi);
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+.night {
+  position: fixed;
+  inset: 0;
+  background:
+    radial-gradient(circle at 47% 61%, rgba(247, 223, 174, .85) 0 1.8px, transparent 3.6px),
+    radial-gradient(circle at 53% 55%, rgba(232, 190, 104, .75) 0 1.5px, transparent 3.3px),
+    radial-gradient(circle at 50% 66%, rgba(232, 190, 104, .6) 0 1.5px, transparent 3.0px),
+    radial-gradient(circle at 44% 52%, rgba(232, 190, 104, .45) 0 1.2px, transparent 2.7px),
+    radial-gradient(circle at 57% 63%, rgba(247, 223, 174, .5) 0 1.2px, transparent 2.7px),
+    radial-gradient(circle at 39% 70%, rgba(232, 190, 104, .35) 0 1.2px, transparent 2.7px),
+    radial-gradient(circle at 62% 49%, rgba(232, 190, 104, .3) 0 1.2px, transparent 2.7px),
+    radial-gradient(circle at 51% 47%, rgba(247, 223, 174, .4) 0 1.0px, transparent 2.4px),
+    radial-gradient(circle at 34% 58%, rgba(232, 190, 104, .22) 0 1.0px, transparent 2.4px),
+    radial-gradient(circle at 68% 68%, rgba(232, 190, 104, .22) 0 1.0px, transparent 2.4px),
+    radial-gradient(ellipse 60% 45% at 50% 62%, rgba(232, 190, 104, .07), transparent 70%),
+    radial-gradient(ellipse 40% 30% at 22% 6%, rgba(159, 180, 232, .10), transparent 70%),
+    radial-gradient(ellipse 120% 80% at 50% 70%, var(--night-2) 0%, var(--night-1) 45%, var(--night-0) 100%);
+}
+canvas {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  opacity: 0;
+  touch-action: none;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+  cursor: default;
+  outline: none;
+}
+canvas.on { opacity: 1; }
+.hint {
+  position: fixed;
+  left: 50%;
+  bottom: calc(26px + env(safe-area-inset-bottom, 0px));
+  width: 30px;
+  height: 30px;
+  transform: translateX(-50%);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 1.8s ease;
+}
+.hint.show { opacity: .38; }
+.hint .dot { fill: var(--gold-hi); }
+.hint .ring {
+  fill: none;
+  stroke: var(--gold);
+  stroke-width: 1.1;
+  stroke-dasharray: 100;
+  stroke-dashoffset: 100;
+  transform: rotate(-90deg);
+  transform-origin: 20px 20px;
+}
+.hint.show .ring { animation: hold-fill 3.2s ease-in-out .8s 2 both; }
+@keyframes hold-fill {
+  0% { stroke-dashoffset: 100; opacity: 1; }
+  70% { stroke-dashoffset: 0; opacity: 1; }
+  100% { stroke-dashoffset: 0; opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hint .ring { stroke-dashoffset: 0; }
+  .hint.show .ring { animation: none; }
+}
 </style>
-</head>
-<body>
-<main>
-  <h1>VanceSwarm</h1>
-  <p>Operated by Vanced Corporation.</p>
-</main>
-</body>
-</html>
+
+<div class="night" aria-hidden="true"></div>
+<canvas id="scene" role="img" aria-label="A night forest drawn in faint blue points, with a swarm of gold motes drifting through it. Press and hold, or hold the space bar, and the swarm gathers into a sword standing in a stone."></canvas>
+<svg class="hint" id="hint" viewBox="0 0 40 40" aria-hidden="true"><circle class="dot" cx="20" cy="20" r="2.4"></circle><circle class="ring" cx="20" cy="20" r="13" pathLength="100"></circle></svg>
+
+<script type="importmap">
+{ "imports": {
+  "three": "./vendor/three/build/three.module.min.js",
+  "three/addons/": "./vendor/three/examples/jsm/"
+} }
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { GPUComputationRenderer } from 'three/addons/misc/GPUComputationRenderer.js';
+
+/* ---------- parameters and test hooks ---------- */
+const Q = new URLSearchParams(location.search);
+const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
+const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+const REDUCED = Q.get('rm') === '1' || matchMedia('(prefers-reduced-motion: reduce)').matches;
+let AT = Q.has('at') ? Math.max(0, parseFloat(Q.get('at')) || 0) : null;
+if (AT === null && REDUCED) AT = 9;
+const STILL = AT !== null;
+const FORCE_HOLD = Q.has('hold') ? clamp(parseFloat(Q.get('hold')) || 0, 0, 1) : null;
+const HOLD_SECONDS = 3.0;
+const RELEASE_AT = Q.has('rel') ? parseFloat(Q.get('rel')) : null; // test hook: hold from 0, release at this time
+
+/* ---------- deterministic randomness and value noise ---------- */
+function rng(seed) {
+  let s = seed >>> 0;
+  return () => {
+    s = (s + 0x6D2B79F5) >>> 0;
+    let t = s;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+function h3(x, y, z) { const s = Math.sin(x * 127.1 + y * 311.7 + z * 74.7) * 43758.5453; return s - Math.floor(s); }
+function vnoise(x, y, z) {
+  const xi = Math.floor(x), yi = Math.floor(y), zi = Math.floor(z);
+  let u = x - xi, v = y - yi, w = z - zi;
+  u = u * u * (3 - 2 * u); v = v * v * (3 - 2 * v); w = w * w * (3 - 2 * w);
+  const L = (a, b, t) => a + (b - a) * t;
+  return L(
+    L(L(h3(xi, yi, zi), h3(xi + 1, yi, zi), u), L(h3(xi, yi + 1, zi), h3(xi + 1, yi + 1, zi), u), v),
+    L(L(h3(xi, yi, zi + 1), h3(xi + 1, yi, zi + 1), u), L(h3(xi, yi + 1, zi + 1), h3(xi + 1, yi + 1, zi + 1), u), v), w);
+}
+
+/* ---------- the stone (shared by the forest and the gathering) ---------- */
+const STONE_C = [0, 0.05, 0];
+const STONE_R = [1.12, 1.0, 0.98];
+function stoneRadius(dx, dy, dz) {
+  const n = vnoise(dx * 1.6 + 3.1, dy * 1.6 + 7.3, dz * 1.6 + 1.7);
+  const n2 = vnoise(dx * 4.1 + 9.0, dy * 4.1, dz * 4.1 + 2.0);
+  let r = 0.78 + 0.42 * n + 0.1 * n2;
+  if (dy > 0.6) r *= 1 - (dy - 0.6) * 0.3; // a worn crown
+  r *= 1 + 0.18 * Math.max(0, -dx * 0.6 + dz * 0.3); // lopsided, the way real boulders are
+  return r;
+}
+function stonePoint(R, shell) {
+  for (;;) {
+    let x = R() * 2 - 1, y = R() * 2 - 1, z = R() * 2 - 1;
+    const l = Math.hypot(x, y, z);
+    if (l < 1e-3 || l > 1) continue;
+    x /= l; y /= l; z /= l;
+    const r = stoneRadius(x, y, z) * shell;
+    const p = [STONE_C[0] + x * STONE_R[0] * r, STONE_C[1] + y * STONE_R[1] * r, STONE_C[2] + z * STONE_R[2] * r];
+    if (p[1] < 0.0) continue;
+    return p;
+  }
+}
+const STONE_TOP = STONE_C[1] + STONE_R[1] * stoneRadius(0, 1, 0);
+
+/* ---------- the forest, drawn in points ---------- */
+function buildForest(budget) {
+  const R = rng(20261208);
+  const pos = [], dat = [];
+  const push = (x, y, z, kind, hn) => { pos.push(x, y, z); dat.push(kind, R(), hn); };
+
+  const trees = [];
+  // a few old trees placed by hand to frame the clearing
+  for (const [x, z, h, r0] of [[-3.3, 5.4, 15, 0.9], [3.7, 2.6, 14, 0.7], [-3.6, -6.5, 13, 0.6], [4.2, -8.5, 14, 0.65], [-8.0, -1.5, 15, 0.75], [8.5, -4.0, 15, 0.7]]) {
+    trees.push({ x, z, h, r0, lx: (R() - 0.5) * 0.4, lz: (R() - 0.5) * 0.4, ph: R() * 6.283, d: Math.hypot(x, z - 11) });
+  }
+  for (let tries = 0; trees.length < 78 && tries < 9000; tries++) {
+    const a = R() * Math.PI * 2, r = 4.6 + Math.pow(R(), 0.85) * 44;
+    const x = Math.cos(a) * r, z = Math.sin(a) * r;
+    if (z > 11.5) continue;
+    if (z > 0.4 && Math.abs(x) < 2.6 + (z - 0.4) * 0.06) continue;
+    if (Math.hypot(x, z - 11) < 3.2) continue;
+    let ok = true;
+    for (const t of trees) { const dx = t.x - x, dz = t.z - z; if (dx * dx + dz * dz < 6.2) { ok = false; break; } }
+    if (!ok) continue;
+    const big = R();
+    trees.push({ x, z, h: 8 + R() * 8, r0: 0.2 + big * big * 0.5, lx: (R() - 0.5) * 0.5, lz: (R() - 0.5) * 0.5, ph: R() * 6.283, d: Math.hypot(x, z - 11) });
+  }
+  let wsum = 0;
+  for (const t of trees) { t.w = t.h * (0.6 + t.r0) / (0.5 + t.d / 16); wsum += t.w; }
+  const treeBudget = budget * 0.78;
+
+  for (const t of trees) {
+    const n = Math.round(treeBudget * t.w / wsum);
+    const H = t.h, TH = H * (0.4 + 0.12 * h3(t.x, t.z, 1)), r0 = t.r0;
+    const leanAt = (y) => { const k = (y / H) * (y / H) * H * 0.18; return [t.lx * k, t.lz * k]; };
+    // trunk with root flare and bark ridges
+    const nT = Math.round(n * 0.44);
+    for (let i = 0; i < nT; i++) {
+      const y = TH * Math.pow(R(), 0.8);
+      const ridges = 9 + Math.floor(t.ph * 1.5);
+      const th = R() < 0.6
+        ? ((Math.floor(R() * ridges) + (R() - 0.5) * 0.22) / ridges) * Math.PI * 2 + Math.sin(y * 0.7 + t.ph) * 0.12
+        : R() * Math.PI * 2;
+      const flare = 1 + 1.7 * Math.exp(-y * 2.4) * (0.55 + 0.45 * Math.abs(Math.sin(th * 2.5 + t.ph)));
+      const taper = 1 - 0.42 * (y / TH);
+      const bark = 1 + 0.09 * (vnoise(Math.cos(th) * 4 + t.ph, y * 0.9, Math.sin(th) * 4) - 0.5) + 0.05 * Math.sin(th * 11 + y * 0.6);
+      const rr = r0 * flare * taper * bark;
+      const [lx, lz] = leanAt(y);
+      push(t.x + Math.cos(th) * rr + lx, y, t.z + Math.sin(th) * rr + lz, 0, y / H);
+    }
+    // limbs, each ending in a clump of foliage
+    const nb = 3 + Math.floor(R() * 3), clumps = [];
+    const [tlx, tlz] = leanAt(TH);
+    clumps.push([t.x + tlx, TH + H * 0.22, t.z + tlz, H * (0.2 + R() * 0.06)]);
+    const nBper = Math.round(n * 0.12 / nb);
+    for (let b = 0; b < nb; b++) {
+      const y0 = TH * (0.62 + R() * 0.38), phi = t.ph + b * (Math.PI * 2 / nb) + (R() - 0.5) * 0.8;
+      const el = 0.35 + R() * 0.6, L = H * (0.22 + R() * 0.16);
+      const [blx, blz] = leanAt(y0);
+      const sx = t.x + blx, sz = t.z + blz;
+      const end = [sx + Math.cos(phi) * Math.cos(el) * L, y0 + Math.sin(el) * L + L * 0.15, sz + Math.sin(phi) * Math.cos(el) * L];
+      for (let i = 0; i < nBper; i++) {
+        const s = R(), th = R() * Math.PI * 2, rr = r0 * 0.45 * (1 - s * 0.75);
+        const bx = sx + Math.cos(phi) * Math.cos(el) * L * s;
+        const by = y0 + Math.sin(el) * L * s + L * 0.15 * s * s;
+        const bz = sz + Math.sin(phi) * Math.cos(el) * L * s;
+        push(bx + Math.cos(th) * rr, by + Math.sin(th) * rr * 0.6, bz + Math.sin(th) * rr, 0, by / H);
+      }
+      clumps.push([end[0], end[1], end[2], H * (0.13 + R() * 0.08)]);
+    }
+    // foliage: shell-biased ellipsoids, laced by noise so the sky shows through
+    const nC = n - nT - nBper * nb;
+    let placed = 0;
+    for (let tries = 0; placed < nC && tries < nC * 6; tries++) {
+      const c = clumps[Math.floor(R() * clumps.length)];
+      let x = R() * 2 - 1, y = R() * 2 - 1, z = R() * 2 - 1;
+      const l = Math.hypot(x, y, z); if (l < 1e-3 || l > 1) continue;
+      const rad = c[3] * (0.62 + 0.38 * Math.cbrt(R())) / l;
+      const px = c[0] + x * rad, py = c[1] + y * rad * 0.72, pz = c[2] + z * rad;
+      if (vnoise(px * 0.8 + 11, py * 0.8, pz * 0.8 + t.ph) < 0.4) continue;
+      push(px, py, pz, 1, py / H);
+      placed++;
+    }
+  }
+
+  // forest floor: leaf litter, denser toward the clearing
+  const nG = Math.round(budget * 0.13);
+  for (let i = 0; i < nG; i++) {
+    const a = R() * Math.PI * 2, r = 0.8 + Math.pow(R(), 0.72) * 46;
+    const x = Math.cos(a) * r, z = Math.sin(a) * r;
+    if (z > 12.5) continue;
+    const y = 0.02 + 0.22 * Math.pow(vnoise(x * 0.35, 0, z * 0.35), 2.0);
+    push(x, y, z, 2, 0);
+  }
+  // ferns around the clearing
+  const nF = Math.round(budget * 0.06);
+  const clumpsF = 150, perClump = Math.max(8, Math.floor(nF / clumpsF));
+  for (let c = 0; c < clumpsF; c++) {
+    const a = R() * Math.PI * 2, r = 2.6 + Math.pow(R(), 1.3) * 20;
+    const cx = Math.cos(a) * r, cz = Math.sin(a) * r;
+    if (cz > 10.5) continue;
+    const fronds = 5 + Math.floor(R() * 4), sz = 0.45 + R() * 0.6;
+    for (let f = 0; f < fronds; f++) {
+      const phi = R() * Math.PI * 2, L = sz * (0.7 + R() * 0.5);
+      const per = Math.floor(perClump / fronds);
+      for (let i = 0; i < per; i++) {
+        const s = R(), side = (R() < 0.5 ? -1 : 1) * (1 - s) * 0.12 * L * R();
+        const hx = Math.cos(phi) * L * s - Math.sin(phi) * side;
+        const hz = Math.sin(phi) * L * s + Math.cos(phi) * side;
+        const hy = L * 1.25 * s * (1 - s) + 0.02;
+        push(cx + hx, hy, cz + hz, 3, hy);
+      }
+    }
+  }
+  // the stone in the clearing, waiting
+  const nS = Math.round(budget * 0.03);
+  for (let i = 0; i < nS; i++) { const p = stonePoint(R, R() < 0.85 ? 1 : 0.94); push(p[0], p[1], p[2], 4, p[1] / 2); }
+
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('aData', new THREE.Float32BufferAttribute(dat, 3));
+  return g;
+}
+
+/* ---------- the sword's shape: one target per mote ---------- */
+function buildTargets(N) {
+  const R = rng(1187);
+  const out = new Float32Array(N * 4);
+  const rot = 0.38, cr = Math.cos(rot), sr = Math.sin(rot);
+  const yBase = STONE_TOP - 0.18, yGuard = 3.55, yGripTop = 4.18, yPommel = 4.31;
+  for (let i = 0; i < N; i++) {
+    const u = R();
+    let x, y, z, type;
+    if (u < 0.42) { // blade: hard edges, a central fuller, a lit fill
+      type = 0;
+      y = yBase + (yGuard - yBase) * Math.pow(R(), 0.9);
+      const k = (y - yBase) / (yGuard - yBase);
+      const hw = 0.045 + 0.085 * Math.pow(k, 0.7);
+      const m = R();
+      let s;
+      if (m < 0.42) s = (R() < 0.5 ? -1 : 1) * (1 - R() * 0.06);
+      else if (m < 0.58) s = (R() - 0.5) * 0.12;
+      else s = R() * 2 - 1;
+      x = s * hw;
+      z = (1 - Math.abs(s)) * 0.035 * (R() < 0.5 ? -1 : 1);
+    } else if (u < 0.53) { // crossguard, curving gently up at the quillons
+      type = 0.5;
+      const s = R() * 2 - 1;
+      const span = 0.66;
+      const th = R() * Math.PI * 2, rr = 0.045 * (1 - 0.35 * Math.abs(s)) + (Math.abs(s) > 0.94 ? 0.03 : 0);
+      x = s * span;
+      y = yGuard + 0.05 + 0.1 * Math.pow(Math.abs(s), 3) + Math.sin(th) * rr;
+      z = Math.cos(th) * rr * 1.2;
+    } else if (u < 0.6) { // grip with a spiral wrap
+      type = 0.5;
+      const th = R() * Math.PI * 2;
+      y = yGuard + 0.1 + (yGripTop - yGuard - 0.1) * R();
+      const rr = 0.052 * (1 + 0.18 * Math.max(0, Math.sin(th * 1 + y * 70)));
+      x = Math.cos(th) * rr; z = Math.sin(th) * rr;
+    } else if (u < 0.65) { // pommel
+      type = 0.5;
+      let a = R() * 2 - 1, b = R() * 2 - 1, c = R() * 2 - 1;
+      const l = Math.hypot(a, b, c) || 1;
+      x = a / l * 0.11; y = yPommel + b / l * 0.11; z = c / l * 0.075;
+    } else { // stone: dense, dim
+      type = 1;
+      const p = stonePoint(R, R() < 0.8 ? 1.015 : 0.97);
+      x = p[0]; y = p[1]; z = p[2];
+    }
+    if (type < 1) { const rx = x * cr - z * sr, rz = x * sr + z * cr; x = rx; z = rz; }
+    out.set([x, y, z, type], i * 4);
+  }
+  return out;
+}
+
+/* ---------- GLSL ---------- */
+const NOISE = /* glsl */`
+float h1(vec3 p){ return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
+vec3 g3(vec3 c){ return vec3(h1(c), h1(c + 19.19), h1(c + 47.47)) * 2.0 - 1.0; }
+float gnoise(vec3 p){
+  vec3 i = floor(p), f = fract(p);
+  vec3 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+  float a = dot(g3(i), f);
+  float b = dot(g3(i + vec3(1,0,0)), f - vec3(1,0,0));
+  float c = dot(g3(i + vec3(0,1,0)), f - vec3(0,1,0));
+  float d = dot(g3(i + vec3(1,1,0)), f - vec3(1,1,0));
+  float e = dot(g3(i + vec3(0,0,1)), f - vec3(0,0,1));
+  float k = dot(g3(i + vec3(1,0,1)), f - vec3(1,0,1));
+  float g = dot(g3(i + vec3(0,1,1)), f - vec3(0,1,1));
+  float h = dot(g3(i + vec3(1,1,1)), f - vec3(1,1,1));
+  return mix(mix(mix(a, b, u.x), mix(c, d, u.x), u.y), mix(mix(e, k, u.x), mix(g, h, u.x), u.y), u.z);
+}
+vec3 ngrad(vec3 p){
+  const float e = 0.09;
+  float n = gnoise(p);
+  return vec3(gnoise(p + vec3(e,0,0)) - n, gnoise(p + vec3(0,e,0)) - n, gnoise(p + vec3(0,0,e)) - n) / e;
+}
+// divergence-free flow: the cross product of two noise gradients
+vec3 flowField(vec3 p){ return cross(ngrad(p), ngrad(p * 1.07 + vec3(31.7, 7.3, 19.1))); }
+`;
+
+const VEL_FRAG = /* glsl */`
+uniform float uTime, uDt, uGather, uScatter, uNoise;
+uniform vec3 uAttr;
+uniform sampler2D tTarget;
+${NOISE}
+void main(){
+  vec2 uv = gl_FragCoord.xy / resolution.xy;
+  vec4 P = texture2D(texturePosition, uv);
+  vec4 V = texture2D(textureVelocity, uv);
+  vec4 T = texture2D(tTarget, uv);
+  vec3 p = P.xyz, v = V.xyz;
+  float seed = V.w;
+  float gi = smoothstep(seed * 0.85, seed * 0.85 + 0.15, uGather);
+  vec3 flow = flowField(p * 0.19 + vec3(0.0, uTime * 0.03, uTime * 0.018));
+  vec3 f = flow * uNoise * (1.0 - 0.85 * gi);
+  vec3 toA = uAttr - p;
+  float dA = length(toA);
+  f += toA * (0.16 + 0.14 * seed) * (1.0 - gi) * smoothstep(0.5, 3.0, dA);
+  f -= toA / (dA + 0.05) * 0.15 * (1.0 - gi) * (1.0 - smoothstep(0.0, 0.8, dA));
+  f += (T.xyz - p) * 30.0 * gi;
+  f += flow * gi * 0.5;
+  vec3 away = p - vec3(0.0, 0.6, 0.0);
+  away.y = abs(away.y) * 0.5 + 1.2;
+  f += normalize(away) * uScatter * (3.0 + 6.0 * seed) * (1.0 - gi);
+  f.y += max(0.12 - p.y, 0.0) * 12.0;
+  v += f * uDt;
+  v *= exp(-mix(0.75, 10.5, gi) * uDt);
+  if (!(dot(v, v) < 1.0e4)) v = vec3(0.0); // never let a bad value live
+  gl_FragColor = vec4(v, seed);
+}`;
+
+const POS_FRAG = /* glsl */`
+uniform float uTime, uDt, uGather;
+uniform vec3 uAttr;
+float hh(vec3 p){ return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453); }
+void main(){
+  vec2 uv = gl_FragCoord.xy / resolution.xy;
+  vec4 P = texture2D(texturePosition, uv);
+  vec4 V = texture2D(textureVelocity, uv);
+  vec3 p = P.xyz + V.xyz * uDt;
+  float life = P.w - (0.05 + 0.08 * fract(V.w * 13.1)) * uDt * (1.0 - uGather);
+  if (life < 0.0) {
+    vec3 r = vec3(hh(vec3(uv, uTime)), hh(vec3(uv.yx, uTime + 3.1)), hh(vec3(uv * 1.7, uTime + 7.7))) * 2.0 - 1.0;
+    p = uAttr + normalize(r + vec3(0.0001)) * (0.6 + 1.6 * pow(hh(vec3(uv, uTime + 1.3)), 0.5));
+    life = 1.0;
+  }
+  if (!(dot(p, p) < 1.0e5)) { p = uAttr; life = 0.0; }
+  gl_FragColor = vec4(p, life);
+}`;
+
+const SWARM_VERT = /* glsl */`
+attribute vec2 aRef;
+attribute vec4 aTarget;
+uniform sampler2D tPos, tVel;
+uniform float uScale, uSize, uGather, uBright, uTime, uIntensity, uRefresh;
+uniform vec3 uAttr, uAmber, uGold, uGoldHi, uStone;
+varying vec3 vCol;
+float hh(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+void main(){
+  float gi;
+#ifdef NO_SIM
+  float seed = hh(aRef);
+  float s1 = fract(seed * 13.7), s2 = fract(seed * 71.3), s3 = fract(seed * 191.1);
+  vec3 off = vec3(sin(uTime * (0.21 + s1 * 0.3) + s2 * 6.28), 0.6 * cos(uTime * (0.17 + s2 * 0.3) + s3 * 6.28), sin(uTime * (0.13 + s3 * 0.2) + s1 * 6.28)) * (0.5 + 2.4 * s3 * s3);
+  gi = smoothstep(seed * 0.85, seed * 0.85 + 0.15, uGather);
+  vec3 P = mix(uAttr + off, aTarget.xyz, gi);
+  float life = 0.5, speed = 0.3;
+#else
+  vec4 Pt = texture2D(tPos, aRef);
+  vec4 Vt = texture2D(tVel, aRef);
+  float seed = Vt.w;
+  vec3 P = Pt.xyz;
+  float life = Pt.w, speed = length(Vt.xyz);
+  gi = smoothstep(seed * 0.85, seed * 0.85 + 0.15, uGather);
+#endif
+  float type = aTarget.w;
+  vec4 mv = modelViewMatrix * vec4(P, 1.0);
+  float depth = max(-mv.z, 0.1);
+  gl_Position = projectionMatrix * mv;
+
+  vec3 c = mix(uAmber, uGold, smoothstep(0.0, 0.7, seed));
+  c = mix(c, uGoldHi, smoothstep(0.82, 1.0, seed) * 0.8 + clamp(speed * 0.08, 0.0, 0.35));
+  float lifeA = smoothstep(0.0, 0.18, life) * (1.0 - smoothstep(0.9, 1.0, life));
+  lifeA = mix(lifeA, 1.0, gi);
+  float isStone = step(0.75, type);
+  float isHilt = step(0.25, type) * (1.0 - isStone);
+  c = mix(c, uStone, isStone * gi * 0.65);
+  float inten = uIntensity * (0.55 + 0.9 * fract(seed * 7.31));
+  float formed = mix(uBright, uBright * 0.85, isHilt);
+  inten *= mix(1.0, mix(formed, 0.1, isStone), gi);
+  // a slow light that climbs the blade once it has formed
+  float climb = 0.5 + 0.5 * sin(P.y * 3.2 - uTime * 1.6);
+  inten *= 1.0 + gi * (1.0 - isStone) * 0.35 * climb;
+  float fog = exp(-max(depth - 12.0, 0.0) * 0.05);
+  float px = uSize * (0.55 + 0.9 * fract(seed * 3.7)) * mix(1.0, 0.62, gi) * uScale / depth;
+  float subpx = clamp(px, 0.0, 1.0);
+  gl_PointSize = clamp(px, 1.0, 48.0);
+  vCol = c * inten * lifeA * fog * subpx * subpx;
+  if (!(dot(vCol, vCol) < 100.0)) vCol = vec3(0.0);
+}`;
+
+const SWARM_FRAG = /* glsl */`
+varying vec3 vCol;
+void main(){
+  vec2 q = gl_PointCoord - 0.5;
+  float r2 = dot(q, q) * 4.0;
+  if (r2 > 1.0) discard;
+  float a = exp(-r2 * 3.2);
+  gl_FragColor = vec4(vCol * a, 1.0);
+}`;
+
+const FOREST_VERT = /* glsl */`
+attribute vec3 aData;
+uniform float uTime, uScale, uSize, uGain, uGlow, uPulseR, uPulseA, uPxCap;
+uniform vec3 uSwarm, uTrunk, uLeaf, uGround, uFern, uStoneC, uMoon, uGold;
+uniform vec3 uShaftB[4];
+uniform vec3 uShaftU;
+uniform vec3 uShaftR[4];
+varying vec3 vCol;
+void main(){
+  float kind = aData.x, rnd = aData.y, hn = aData.z;
+  vec3 p = position;
+  float isLeaf = step(0.5, kind) * step(kind, 1.5);
+  float isFern = step(2.5, kind) * step(kind, 3.5);
+  float sway = isLeaf * hn + (1.0 - isLeaf) * step(kind, 0.5) * hn * hn * 0.4 + isFern * 0.15;
+  p.x += sin(uTime * 0.42 + p.y * 0.17 + p.z * 0.11) * 0.16 * sway;
+  p.z += cos(uTime * 0.37 + p.x * 0.13) * 0.11 * sway;
+  p += isLeaf * 0.025 * vec3(sin(uTime * 1.7 + rnd * 40.0), cos(uTime * 1.3 + rnd * 23.0), 0.0);
+
+  vec4 mv = modelViewMatrix * vec4(p, 1.0);
+  float depth = max(-mv.z, 0.1);
+  gl_Position = projectionMatrix * mv;
+
+  vec3 c = uTrunk;
+  c = mix(c, uLeaf, isLeaf);
+  c = mix(c, uGround, step(1.5, kind) * step(kind, 2.5));
+  c = mix(c, uFern, isFern);
+  c = mix(c, uStoneC, step(3.5, kind));
+  c *= 0.55 + 0.9 * rnd * rnd;
+  // moonlight from above: crowns and the high side of things
+  c += uMoon * 0.10 * smoothstep(0.55, 1.1, hn) * isLeaf;
+
+  // shafts of moonlight passing through
+  float shaft = 0.0;
+  for (int i = 0; i < 4; i++) {
+    vec3 rel = position - uShaftB[i];
+    float t = dot(rel, uShaftU);
+    vec3 perp = rel - uShaftU * t;
+    float k = clamp(t / 20.0, 0.0, 1.0);
+    float r = mix(uShaftR[i].x, uShaftR[i].y, k);
+    shaft += (1.0 - smoothstep(r * 0.15, r, length(perp))) * step(-0.4, t) * (1.0 - k * 0.7) * uShaftR[i].z;
+  }
+  c += uMoon * shaft * mix(0.22, 0.05, step(3.5, kind));
+
+  // warm light thrown by the swarm and by the sword
+  float ds = distance(position, uSwarm);
+  c += uGold * 0.16 / (1.0 + ds * ds * 0.22) * (1.0 - uGlow * 0.4);
+  float dw = distance(position, vec3(0.0, 2.4, 0.0));
+  c += uGold * uGlow * mix(0.4, 0.12, step(3.5, kind)) / (1.0 + dw * dw * 0.09);
+  // the closing pulse, a ring of light through the trees
+  float dr = length(position.xz) - uPulseR;
+  c += uGold * uPulseA * exp(-dr * dr * 0.3) * 1.1;
+
+  float near = 0.22 + 0.78 * smoothstep(2.0, 10.0, depth);
+  float fog = exp(-max(depth - 9.0, 0.0) * 0.042);
+  float tw = 0.82 + 0.18 * sin(uTime * (0.4 + rnd * 1.3) + rnd * 60.0);
+  float px = uSize * (0.6 + 0.9 * fract(rnd * 7.7)) * (kind > 3.5 ? 0.9 : 1.0) * uScale / depth;
+  float subpx = clamp(px, 0.0, 1.0);
+  gl_PointSize = clamp(px, 1.0, uPxCap);
+  vCol = c * uGain * near * fog * tw * subpx * subpx * (uPxCap * 0.35 + 0.65 * min(px, uPxCap)) / max(px, 1.0);
+}`;
+
+const FOREST_FRAG = /* glsl */`
+varying vec3 vCol;
+void main(){
+  vec2 q = gl_PointCoord - 0.5;
+  float r2 = dot(q, q) * 4.0;
+  if (r2 > 1.0) discard;
+  gl_FragColor = vec4(vCol * (1.0 - r2), 1.0);
+}`;
+
+const SKY_VERT = /* glsl */`
+varying vec2 vUv;
+void main(){ vUv = position.xy * 0.5 + 0.5; gl_Position = vec4(position.xy, 0.99999, 1.0); }`;
+const SKY_FRAG = /* glsl */`
+varying vec2 vUv;
+uniform vec3 uLow, uHigh, uMist, uMoon;
+uniform float uAspect, uHorizon;
+void main(){
+  vec3 c = mix(uLow, uHigh, smoothstep(0.05, 0.95, vUv.y));
+  float hb = exp(-pow((vUv.y - uHorizon) / 0.2, 2.0));
+  c += uMist * hb * 0.55;
+  vec2 m = (vUv - vec2(0.2, 0.98)) * vec2(uAspect, 1.0);
+  float d = length(m);
+  c += uMoon * (0.05 * exp(-d * 4.0) + 0.018 * exp(-d * 1.2));
+  gl_FragColor = vec4(c, 1.0);
+}`;
+
+const MIST_VERT = /* glsl */`
+varying vec2 vUv;
+void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
+const MIST_FRAG = /* glsl */`
+varying vec2 vUv;
+uniform float uTime, uAmp, uSeed;
+uniform vec3 uColor;
+float h2(vec2 p){ return fract(sin(dot(p, vec2(41.3, 289.1))) * 43758.5453); }
+float n2(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(h2(i), h2(i + vec2(1,0)), f.x), mix(h2(i + vec2(0,1)), h2(i + vec2(1,1)), f.x), f.y); }
+float fbm(vec2 p){ float a = 0.5, s = 0.0; for (int i = 0; i < 5; i++) { s += a * n2(p); p = p * 2.03 + 17.1; a *= 0.5; } return s; }
+void main(){
+  vec2 p = vUv * vec2(7.0, 1.6) + vec2(uSeed + uTime * 0.025, uSeed * 0.3);
+  float w = fbm(p * 0.6 + vec2(uTime * 0.012, 0.0));
+  float n = fbm(p + w * 1.4);
+  float vert = pow(clamp(1.0 - vUv.y, 0.0, 1.0), 1.6) * smoothstep(0.0, 0.4, vUv.y);
+  float edge = smoothstep(0.0, 0.22, vUv.x) * (1.0 - smoothstep(0.78, 1.0, vUv.x));
+  float a = smoothstep(0.32, 0.82, n) * vert * edge * uAmp;
+  gl_FragColor = vec4(uColor, a);
+}`;
+
+const SHAFT_VERT = /* glsl */`
+varying vec3 vN; varying vec3 vV; varying float vY;
+void main(){
+  vN = normalize(normalMatrix * normal);
+  vec4 mv = modelViewMatrix * vec4(position, 1.0);
+  vV = normalize(-mv.xyz);
+  vY = uv.y;
+  gl_Position = projectionMatrix * mv;
+}`;
+const SHAFT_FRAG = /* glsl */`
+varying vec3 vN; varying vec3 vV; varying float vY;
+uniform vec3 uColor; uniform float uAmp, uTime, uSeed;
+void main(){
+  float facing = abs(dot(normalize(vN), normalize(vV)));
+  float a = pow(clamp(facing, 0.0, 1.0), 2.2);
+  float along = smoothstep(0.0, 0.1, vY) * (1.0 - smoothstep(0.45, 0.95, vY));
+  float dust = 0.78 + 0.22 * sin(vY * 38.0 - uTime * 0.5 + uSeed) * sin(vY * 13.0 + uTime * 0.23 + uSeed * 2.0);
+  gl_FragColor = vec4(uColor * a * along * dust * uAmp, 1.0);
+}`;
+
+const FINISH = {
+  uniforms: { tDiffuse: { value: null }, uTime: { value: 0 }, uRes: { value: new THREE.Vector2(1, 1) } },
+  vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+  fragmentShader: /* glsl */`
+    uniform sampler2D tDiffuse; uniform float uTime; uniform vec2 uRes; varying vec2 vUv;
+    float hash(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+    void main(){
+      vec3 c = texture2D(tDiffuse, vUv).rgb;
+      vec2 q = vUv - 0.5; q.x *= uRes.x / uRes.y;
+      c *= mix(0.5, 1.0, (1.0 - smoothstep(0.2, 1.05, length(q))));
+      vec3 x = max(c - 0.62, 0.0);
+      c = min(c, vec3(0.62)) + 0.38 * (1.0 - exp(-x / 0.38));
+      c += (hash(vUv * uRes + fract(uTime * 7.13) * 91.0) - 0.5) * 0.0035;
+      gl_FragColor = vec4(max(c, 0.0), 1.0);
+    }`
+};
+
+/* ---------- boot ---------- */
+const canvas = document.getElementById('scene');
+const hint = document.getElementById('hint');
+
+function main() {
+  let renderer;
+  try {
+    renderer = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: false, powerPreference: 'high-performance', preserveDrawingBuffer: STILL });
+  } catch (e) { return; } // the CSS night stays
+  if (!renderer.getContext()) return;
+  renderer.setClearColor(0x000000, 1); // the sky paints the night; a non-black clear gets sRGB-encoded twice through the composer
+  renderer.toneMapping = THREE.NoToneMapping;
+
+  /* quality tier: float render targets plus screen size, never core counts */
+  const ext = renderer.extensions;
+  const gl2 = renderer.capabilities.isWebGL2;
+  const floatRT = gl2 ? ext.has('EXT_color_buffer_float') : (ext.has('OES_texture_float') && ext.has('WEBGL_color_buffer_float'));
+  const halfRT = gl2 ? (floatRT || ext.has('EXT_color_buffer_half_float')) : (ext.has('OES_texture_half_float') && ext.has('EXT_color_buffer_half_float'));
+  const vtf = renderer.capabilities.maxVertexTextures > 0;
+  const small = Math.min(innerWidth, innerHeight) < 620 || matchMedia('(pointer: coarse)').matches;
+  const DPR = Math.min(window.devicePixelRatio || 1, 2);
+  let tier;
+  if (floatRT && vtf && !small) tier = { name: 'high', sim: 256, forest: 210000, dprMax: DPR, dpr: Math.min(DPR, 1.5) };
+  else if (floatRT && vtf) tier = { name: 'mid', sim: 192, forest: 130000, dprMax: DPR, dpr: Math.min(DPR, 1.5) };
+  else if (halfRT && vtf) tier = { name: 'low', sim: 128, forest: 90000, dprMax: Math.min(DPR, 1.5), dpr: Math.min(DPR, 1.25), half: true };
+  else tier = { name: 'basic', sim: 96, forest: 70000, dprMax: Math.min(DPR, 1.25), dpr: 1, noSim: true };
+  const forced = { high: 256, mid: 192, low: 128 }[Q.get('tier')];
+  if (forced) tier.sim = forced;
+  const SIM = tier.sim, N = SIM * SIM;
+  let dpr = tier.dpr;
+
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(38, innerWidth / innerHeight, 0.1, 140);
+  const LOOK = new THREE.Vector3(0, 2.25, 0);
+  const col = (h) => new THREE.Color(h);
+
+  /* sky */
+  const skyMat = new THREE.ShaderMaterial({
+    vertexShader: SKY_VERT, fragmentShader: SKY_FRAG, depthWrite: false, depthTest: false,
+    uniforms: { uLow: { value: col(0x05070f) }, uHigh: { value: col(0x0b1230) }, uMist: { value: col(0x16244e) }, uMoon: { value: col(0x9fb4e8) }, uAspect: { value: 1 }, uHorizon: { value: 0.46 } }
+  });
+  const sky = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), skyMat);
+  sky.frustumCulled = false; sky.renderOrder = -10;
+  scene.add(sky);
+
+  /* shafts of moonlight, all from one moon, up and to the left, behind the clearing */
+  const SHAFT_U = new THREE.Vector3(-0.34, 1, -0.22).normalize();
+  const shaftDefs = [
+    { b: new THREE.Vector3(0.05, 0, 0.05), rb: 1.55, rt: 0.6, a: 1.0 },
+    { b: new THREE.Vector3(6.0, 0, -9.5), rb: 1.1, rt: 0.45, a: 0.55 },
+    { b: new THREE.Vector3(-8.0, 0, -15), rb: 1.4, rt: 0.55, a: 0.5 },
+    { b: new THREE.Vector3(-2.2, 0, -27), rb: 1.2, rt: 0.5, a: 0.4 },
+  ];
+  const shaftMats = [];
+  shaftDefs.forEach((s, i) => {
+    const L = 20;
+    const geo = new THREE.CylinderGeometry(s.rt, s.rb, L, 40, 1, true);
+    const mat = new THREE.ShaderMaterial({
+      vertexShader: SHAFT_VERT, fragmentShader: SHAFT_FRAG, transparent: true, depthWrite: false,
+      blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+      uniforms: { uColor: { value: col(0x8ea6e0) }, uAmp: { value: 0.045 * s.a }, uTime: { value: 0 }, uSeed: { value: i * 2.7 } }
+    });
+    const m = new THREE.Mesh(geo, mat);
+    m.position.copy(s.b).addScaledVector(SHAFT_U, L / 2);
+    m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), SHAFT_U);
+    m.renderOrder = 3;
+    scene.add(m); shaftMats.push(mat);
+  });
+
+  /* forest */
+  const forestMat = new THREE.ShaderMaterial({
+    vertexShader: FOREST_VERT, fragmentShader: FOREST_FRAG, transparent: true, depthWrite: true,
+    blending: THREE.AdditiveBlending,
+    uniforms: {
+      uTime: { value: 0 }, uScale: { value: 1 }, uPxCap: { value: 3 }, uSize: { value: 0.02 }, uGain: { value: 2.4 }, uGlow: { value: 0 },
+      uPulseR: { value: 0 }, uPulseA: { value: 0 }, uSwarm: { value: new THREE.Vector3() },
+      uTrunk: { value: col(0x2c3f86) }, uLeaf: { value: col(0x34338a) }, uGround: { value: col(0x1f2c62) },
+      uFern: { value: col(0x2a4382) }, uStoneC: { value: col(0x34406e) }, uMoon: { value: col(0x9fb4e8) }, uGold: { value: col(0xe8be68) },
+      uShaftB: { value: shaftDefs.map(s => s.b) }, uShaftU: { value: SHAFT_U },
+      uShaftR: { value: shaftDefs.map(s => new THREE.Vector3(s.rb, s.rt, s.a)) },
+    }
+  });
+  const forest = new THREE.Points(buildForest(tier.forest), forestMat);
+  forest.frustumCulled = false; forest.renderOrder = 1;
+  scene.add(forest);
+
+  /* mist, in layers through the depth of the wood */
+  const mistMats = [];
+  [[-1.5, 26, 4.2, 0.11], [-8, 40, 5.5, 0.14], [-16, 56, 7, 0.16], [-27, 80, 9, 0.18], [5.5, 18, 2.6, 0.06]].forEach(([z, w, h, a], i) => {
+    const mat = new THREE.ShaderMaterial({
+      vertexShader: MIST_VERT, fragmentShader: MIST_FRAG, transparent: true, depthWrite: false,
+      uniforms: { uTime: { value: 0 }, uAmp: { value: a }, uSeed: { value: i * 13.7 }, uColor: { value: col(0x3a4f8e) } }
+    });
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
+    m.position.set(0, h / 2 - 1.0, z);
+    m.renderOrder = 2;
+    scene.add(m); mistMats.push(mat);
+  });
+
+  /* the swarm */
+  const targets = buildTargets(N);
+  const sg = new THREE.BufferGeometry();
+  const refs = new Float32Array(N * 2);
+  for (let i = 0; i < N; i++) { refs[i * 2] = ((i % SIM) + 0.5) / SIM; refs[i * 2 + 1] = (Math.floor(i / SIM) + 0.5) / SIM; }
+  sg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(N * 3), 3));
+  sg.setAttribute('aRef', new THREE.BufferAttribute(refs, 2));
+  sg.setAttribute('aTarget', new THREE.BufferAttribute(targets, 4));
+
+  let spanX = 1;
+  const wander = (t) => new THREE.Vector3(
+    spanX * (3.4 * Math.sin(t * 0.11) + 1.3 * Math.sin(t * 0.29 + 0.7)),
+    2.5 + 0.9 * Math.sin(t * 0.19 + 1.1),
+    -1.2 + 2.2 * Math.sin(t * 0.15 + 2.0));
+
+  let gpu = null, posVar, velVar;
+  if (!tier.noSim) {
+    try {
+      gpu = new GPUComputationRenderer(SIM, SIM, renderer);
+      if (tier.half) gpu.setDataType(THREE.HalfFloatType);
+      const p0 = gpu.createTexture(), v0 = gpu.createTexture();
+      const R = rng(99), a0 = wander(0);
+      for (let i = 0; i < N; i++) {
+        let x, y, z, l;
+        do { x = R() * 2 - 1; y = R() * 2 - 1; z = R() * 2 - 1; l = x * x + y * y + z * z; } while (l > 1);
+        p0.image.data.set([a0.x + x * 2.4, Math.max(0.3, a0.y + y * 1.6), a0.z + z * 2.4, R()], i * 4);
+        v0.image.data.set([0, 0, 0, R()], i * 4);
+      }
+      velVar = gpu.addVariable('textureVelocity', VEL_FRAG, v0);
+      posVar = gpu.addVariable('texturePosition', POS_FRAG, p0);
+      gpu.setVariableDependencies(velVar, [posVar, velVar]);
+      gpu.setVariableDependencies(posVar, [posVar, velVar]);
+      const tTex = new THREE.DataTexture(targets, SIM, SIM, THREE.RGBAFormat, THREE.FloatType);
+      tTex.needsUpdate = true;
+      Object.assign(velVar.material.uniforms, { uTime: { value: 0 }, uDt: { value: 1 / 60 }, uGather: { value: 0 }, uScatter: { value: 0 }, uNoise: { value: 1.25 }, uAttr: { value: a0.clone() }, tTarget: { value: tTex } });
+      Object.assign(posVar.material.uniforms, { uTime: { value: 0 }, uDt: { value: 1 / 60 }, uGather: { value: 0 }, uAttr: { value: a0.clone() } });
+      const err = gpu.init();
+      if (err) throw new Error(err);
+    } catch (e) { gpu = null; }
+  }
+
+  const swarmMat = new THREE.ShaderMaterial({
+    vertexShader: SWARM_VERT, fragmentShader: SWARM_FRAG, transparent: true, depthWrite: false,
+    blending: THREE.AdditiveBlending, defines: gpu ? {} : { NO_SIM: 1 },
+    uniforms: {
+      tPos: { value: null }, tVel: { value: null }, uScale: { value: 1 }, uSize: { value: 0.022 }, uGather: { value: 0 },
+      uBright: { value: 1 }, uTime: { value: 0 }, uIntensity: { value: 0.14 * Math.sqrt(65536 / N) }, uRefresh: { value: 0 },
+      uAttr: { value: new THREE.Vector3() },
+      uAmber: { value: col(0xc98a3a) }, uGold: { value: col(0xe8be68) }, uGoldHi: { value: col(0xf7dfae) }, uStone: { value: col(0x8d8aa0) },
+    }
+  });
+  const swarm = new THREE.Points(sg, swarmMat);
+  swarm.frustumCulled = false; swarm.renderOrder = 5;
+  scene.add(swarm);
+
+
+  /* post: bloom, then vignette, shoulder and grain */
+  const composer = new EffectComposer(renderer);
+  composer.addPass(new RenderPass(scene, camera));
+  const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.7, 0.5, 0.22);
+  composer.addPass(bloom);
+  const finish = new ShaderPass(FINISH);
+  composer.addPass(finish);
+  composer.addPass(new OutputPass());
+
+  function resize() {
+    const w = innerWidth, h = innerHeight, aspect = w / h;
+    camera.aspect = aspect;
+    spanX = clamp(aspect / 1.5, 0.4, 1);
+    camera.fov = aspect < 1 ? 38 + (1 - aspect) * 16 : 38;
+    camera.updateProjectionMatrix();
+    renderer.setPixelRatio(dpr);
+    renderer.setSize(w, h, false);
+    composer.setPixelRatio(dpr);
+    composer.setSize(w, h);
+    const scale = h * dpr / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2));
+    forestMat.uniforms.uScale.value = scale;
+    forestMat.uniforms.uPxCap.value = 2.6 * dpr;
+    swarmMat.uniforms.uScale.value = scale;
+    skyMat.uniforms.uAspect.value = aspect;
+    finish.uniforms.uRes.value.set(w * dpr, h * dpr);
+  }
+  resize();
+
+  /* ---------- state ---------- */
+  let time = 0, hold = FORCE_HOLD ?? 0, holding = false, pulseT = -99, pulsed = FORCE_HOLD !== null && FORCE_HOLD >= 1;
+  if (pulsed) pulseT = 0;
+  let scatter = 0, prevGather = 0;
+  const attr = wander(0);
+  const SWORD_HEART = new THREE.Vector3(0, 2.3, 0);
+  const pointer = { ndc: new THREE.Vector2(), world: new THREE.Vector3(), active: false, last: -99, par: new THREE.Vector2() };
+  const ray = new THREE.Raycaster(), plane = new THREE.Plane();
+
+  function holdState() {
+    const gather = Math.min(1, Math.pow(hold / 0.8, 1.35));
+    const pulseAge = time - pulseT;
+    const pulseA = pulseAge >= 0 && pulseAge < 5 ? smooth(0, 0.12, pulseAge) * Math.exp(-pulseAge * 0.85) : 0;
+    const bright = 0.62 + 0.5 * smooth(0.4, 1, hold) + pulseA * 0.55;
+    return { gather, bright, pulseA, pulseR: Math.max(0, pulseAge) * 13 };
+  }
+
+  function step(dt) {
+    // the ritual
+    if (RELEASE_AT !== null) holding = time < RELEASE_AT;
+    if (FORCE_HOLD !== null) hold = FORCE_HOLD;
+    else if (holding) hold = Math.min(1, hold + dt / HOLD_SECONDS);
+    else hold = Math.max(0, hold - dt * 1.4);
+    if (hold >= 1 && !pulsed) { pulsed = true; pulseT = time; }
+    if (hold <= 0.02 && !holding) pulsed = false;
+    const { gather } = holdState();
+    if (gather < prevGather - 1e-4 && !holding) scatter = Math.max(scatter, prevGather);
+    prevGather = gather;
+    scatter *= Math.exp(-dt * 2.6);
+
+    // where the swarm wants to be
+    const goal = wander(time);
+    if (pointer.active && !STILL && time - pointer.last < 5) goal.lerp(pointer.world, 0.7);
+    const pull = smooth(0, 0.25, hold);
+    goal.lerp(SWORD_HEART, pull);
+    attr.lerp(goal, 1 - Math.exp(-dt * (0.9 + 2.5 * pull)));
+
+    if (gpu) {
+      for (const v of [velVar, posVar]) {
+        const u = v.material.uniforms;
+        u.uTime.value = time; u.uDt.value = dt; u.uGather.value = gather; u.uAttr.value.copy(attr);
+      }
+      velVar.material.uniforms.uScatter.value = scatter;
+      gpu.compute();
+    }
+    time += dt;
+  }
+
+  function placeCamera() {
+    const { gather } = holdState();
+    pointer.par.lerp(pointer.active && !STILL ? pointer.ndc : new THREE.Vector2(), 0.04);
+    camera.position.set(
+      Math.sin(time * 0.043) * 1.2 + pointer.par.x * 0.45,
+      2.75 + Math.sin(time * 0.067) * 0.18 + pointer.par.y * 0.2,
+      11.2 + Math.sin(time * 0.031 + 1.0) * 0.45 - gather * 0.9);
+    camera.lookAt(LOOK.x, LOOK.y + gather * 0.15, LOOK.z);
+    camera.updateMatrixWorld();
+  }
+
+  function render() {
+    placeCamera();
+    const { gather, bright, pulseA, pulseR } = holdState();
+    const fu = forestMat.uniforms;
+    fu.uTime.value = time; fu.uSwarm.value.copy(attr); fu.uGlow.value = gather * (0.55 + 0.45 * smooth(0.5, 1, hold)) + pulseA * 0.4;
+    fu.uPulseR.value = pulseR; fu.uPulseA.value = pulseA;
+    const su = swarmMat.uniforms;
+    su.uTime.value = time; su.uGather.value = gather; su.uBright.value = bright; su.uAttr.value.copy(attr);
+    if (gpu) { su.tPos.value = gpu.getCurrentRenderTarget(posVar).texture; su.tVel.value = gpu.getCurrentRenderTarget(velVar).texture; }
+    for (const m of mistMats) m.uniforms.uTime.value = time;
+    for (const m of shaftMats) m.uniforms.uTime.value = time;
+    finish.uniforms.uTime.value = time;
+    bloom.strength = 0.7 + 0.12 * gather + 0.3 * pulseA;
+    composer.render();
+  }
+
+  /* ---------- input: one gesture, press and hold ---------- */
+  function updatePointer(e) {
+    pointer.ndc.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
+    ray.setFromCamera(pointer.ndc, camera);
+    const n = new THREE.Vector3(); camera.getWorldDirection(n);
+    plane.setFromNormalAndCoplanarPoint(n, LOOK);
+    if (ray.ray.intersectPlane(plane, pointer.world)) {
+      pointer.world.x = clamp(pointer.world.x, -7, 7);
+      pointer.world.y = clamp(pointer.world.y, 0.4, 6.5);
+      pointer.world.z = clamp(pointer.world.z, -6, 4);
+      pointer.active = e.pointerType === 'mouse' || e.pointerType === 'pen' || holding;
+      pointer.last = time;
+    }
+  }
+  let interacted = false;
+  function begin() {
+    holding = true; interacted = true; hint.classList.remove('show');
+    if (REDUCED) stillJump(true);
+  }
+  function end() {
+    if (!holding) return;
+    holding = false;
+    if (REDUCED) stillJump(false);
+  }
+  canvas.addEventListener('pointerdown', (e) => { if (e.button > 0) return; try { canvas.setPointerCapture(e.pointerId); } catch (_) {} updatePointer(e); begin(); });
+  canvas.addEventListener('pointermove', updatePointer);
+  canvas.addEventListener('pointerup', end);
+  canvas.addEventListener('pointercancel', end);
+  canvas.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse') pointer.active = false; });
+  canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+  addEventListener('keydown', (e) => { if ((e.code === 'Space' || e.code === 'Enter') && !e.repeat) { e.preventDefault(); begin(); } });
+  addEventListener('keyup', (e) => { if (e.code === 'Space' || e.code === 'Enter') end(); });
+  addEventListener('blur', end);
+
+  /* reduced motion: no animation, but the gesture still answers with a still frame */
+  function stillJump(down) {
+    const t0 = time;
+    if (down) { hold = 1; for (let i = 0; i < 75; i++) { holding = true; step(1 / 30); } pulseT = -99; }
+    else { holding = false; hold = 0; for (let i = 0; i < 150; i++) step(1 / 30); }
+    time = t0;
+    render();
+  }
+
+  /* one faint, wordless suggestion to press and hold, shown once */
+  function showHint() {
+    setTimeout(() => {
+      if (interacted) return;
+      hint.classList.add('show');
+      setTimeout(() => hint.classList.remove('show'), 7500);
+    }, 5500);
+  }
+
+  /* ---------- run ---------- */
+  let frameCount = 0, revealAt = 0, raf = 0, last = 0, frames = 0, acc = 0, goodWindows = 0;
+  const DPR_STEPS = [0.6, 0.75, 1, 1.25, 1.5, 1.75, 2];
+  function adapt(dtReal) {
+    frames++; acc += dtReal;
+    if (acc < 1.2) return;
+    const fps = frames / acc; frames = 0; acc = 0;
+    if (time < 2.5) return;
+    const i = DPR_STEPS.findIndex(s => s >= dpr - 1e-3);
+    if (fps < 50 && i > 0) { dpr = DPR_STEPS[i - 1]; goodWindows = 0; resize(); }
+    else if (fps > 58 && i < DPR_STEPS.length - 1 && DPR_STEPS[i + 1] <= tier.dprMax + 1e-3) {
+      if (++goodWindows >= 3) { dpr = DPR_STEPS[i + 1]; goodWindows = 0; resize(); }
+    } else goodWindows = 0;
+  }
+  function frame(now) {
+    raf = requestAnimationFrame(frame);
+    frameCount++;
+    const dtReal = last ? (now - last) / 1000 : 1 / 60;
+    last = now;
+    const dt = Math.min(dtReal, 1 / 24);
+    step(dt);
+    render();
+    adapt(dtReal);
+    if (revealAt) { const k = clamp((performance.now() - revealAt) / 1400, 0, 1); canvas.style.opacity = String(k * k * (3 - 2 * k)); if (k >= 1) { canvas.style.opacity = ''; revealAt = 0; } }
+  }
+  function start() { if (!raf && !STILL && !document.hidden) { last = 0; raf = requestAnimationFrame(frame); } }
+  function stop() { cancelAnimationFrame(raf); raf = 0; }
+  document.addEventListener('visibilitychange', () => (document.hidden ? stop() : start()));
+  canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); stop(); });
+  canvas.addEventListener('webglcontextrestored', () => location.reload());
+  addEventListener('resize', () => { resize(); if (STILL) render(); });
+
+  if (STILL) {
+    const n = Math.round(AT * 30);
+    for (let i = 0; i < n; i++) step(1 / 30);
+    time = AT;
+    render();
+    canvas.classList.add('on');
+    if (REDUCED && !Q.has('at')) showHint();
+  } else {
+    for (let i = 0; i < 60; i++) step(1 / 30); // the swarm is already alive when the page opens
+    render();
+    revealAt = performance.now();
+    canvas.style.opacity = '0';
+    canvas.classList.add('on');
+    start();
+    showHint();
+  }
+  window.__forest = { tier: tier.name, sim: !!gpu, particles: N, dpr: () => dpr, frames: () => frameCount, hold: () => hold };
+}
+
+main();
+</script>
